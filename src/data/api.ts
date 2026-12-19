@@ -339,13 +339,6 @@ export interface AccountSelectionResponse {
   next_path?: string;
 }
 
-export interface FirstLoginPasswordSetupResponse {
-  requires_password_setup: true;
-  setup_token: string;
-  email_hint: string;
-  expires_at: string;
-}
-
 export interface ResetPasswordAccountSelectionResponse extends AccountSelectionResponse {
   valid: true;
 }
@@ -356,8 +349,7 @@ export type ResetPasswordConfirmation =
 
 export type LoginResponse =
   | TokenResponse
-  | AccountSelectionResponse
-  | FirstLoginPasswordSetupResponse;
+  | AccountSelectionResponse;
 
 export interface ChangePasswordData {
   current_password: string;
@@ -931,45 +923,6 @@ export const authApi = {
       localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, data.access_token);
     }
     if (data.user) {
-      data.user = normalizeUser(data.user);
-    }
-    return data;
-  },
-
-  async verifyFirstLoginPasswordCode(setupToken: string, code: string): Promise<void> {
-    const response = await fetch(`${API_BASE_URL}/auth/login/first-password/verify-code/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ setup_token: setupToken, code }),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(
-        extractErrorMessage(data, response.status) || 'Unable to verify the code.'
-      );
-    }
-  },
-
-  async completeFirstLoginPasswordSetup(
-    setupToken: string,
-    password: string,
-  ): Promise<TokenResponse | AccountSelectionResponse> {
-    const response = await fetch(`${API_BASE_URL}/auth/login/first-password/complete/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ setup_token: setupToken, password }),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(
-        extractErrorMessage(data, response.status) || 'Unable to set your password.'
-      );
-    }
-    if (data?.access_token && typeof window !== 'undefined') {
-      localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, data.access_token);
-    }
-    if (data?.user) {
       data.user = normalizeUser(data.user);
     }
     return data;

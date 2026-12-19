@@ -156,17 +156,6 @@ BOT_SERVICE_URL=http://localhost:8001/api
 BOT_SERVICE_KEY=shared_secret_key_between_services
 ```
 
-### First-login password reset rollout
-
-After deploying the Crypgo backend, apply its migrations. To review the number
-of customer accounts that will be reset, run
-`python manage.py require_first_login_password_setup` from `django_backend/`.
-The command is a dry run unless `--confirm` is provided. Once email delivery
-has been verified and you are ready to invalidate customer passwords, run
-`python manage.py require_first_login_password_setup --confirm`. Staff and
-superuser accounts are not affected. Each customer will verify an email code,
-choose a new password, and then select which linked account to open.
-
 ## 📁 Project Structure
 
 ```

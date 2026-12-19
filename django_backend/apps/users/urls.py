@@ -29,8 +29,6 @@ from .views import (
     AdminUserSnapshotCreateView,
     LoginView,
     LoginAccountSelectionView,
-    FirstLoginPasswordSetupCodeVerifyView,
-    FirstLoginPasswordSetupCompleteView,
     SharedInboxLinkRequestView,
     SharedInboxLinkConfirmView,
     MagicLinkRequestView,
@@ -110,8 +108,6 @@ urlpatterns = [
     # Auth - Login/Registration/Logout/Refresh
     path('auth/login/', LoginView.as_view(), name='login'),
     path('auth/login/select-account/', LoginAccountSelectionView.as_view(), name='login-select-account'),
-    path('auth/login/first-password/verify-code/', FirstLoginPasswordSetupCodeVerifyView.as_view(), name='first-login-password-verify-code'),
-    path('auth/login/first-password/complete/', FirstLoginPasswordSetupCompleteView.as_view(), name='first-login-password-complete'),
     path('auth/shared-inbox/link/request/', SharedInboxLinkRequestView.as_view(), name='shared-inbox-link-request'),
     path('auth/shared-inbox/link/confirm/', SharedInboxLinkConfirmView.as_view(), name='shared-inbox-link-confirm'),
     path('auth/magic-link/request/', MagicLinkRequestView.as_view(), name='magic-link-request'),

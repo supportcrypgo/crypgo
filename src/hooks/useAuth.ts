@@ -7,7 +7,6 @@ import {
   AccountSelectionResponse,
   AUTH_SESSION_EXPIRED_EVENT,
   authApi,
-  FirstLoginPasswordSetupResponse,
   profileApi,
 } from '@/data/api';
 import { usePathname } from 'next/navigation';
@@ -19,7 +18,7 @@ interface AuthContextType {
   isLoading: boolean;
   isAuthenticated: boolean;
   userId: string | null;
-  login: (email: string, password: string) => Promise<AccountSelectionResponse | FirstLoginPasswordSetupResponse | null>;
+  login: (email: string, password: string) => Promise<AccountSelectionResponse | null>;
   selectLoginAccount: (selectionToken: string, accountId: number) => Promise<void>;
   register: (data: { email: string; username: string; password: string; first_name?: string; last_name?: string }) => Promise<void>;
   logout: (options?: { redirect?: boolean }) => Promise<void>;
@@ -71,7 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (email: string, password: string) => {
     const authResponse = await authApi.login({ email, password });
-    if ('requires_account_selection' in authResponse || 'requires_password_setup' in authResponse) {
+    if ('requires_account_selection' in authResponse) {
       return authResponse;
     }
     window.sessionStorage.removeItem('crypgo-campaign-access-session');

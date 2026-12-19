@@ -54,11 +54,6 @@ class CustomUser(AbstractUser):
     objects = CustomUserManager()
     email = models.EmailField(unique=True)
     is_active = models.BooleanField(default=True)
-    password_setup_required = models.BooleanField(
-        default=False,
-        db_index=True,
-        help_text='Require email-verified first-login password setup.',
-    )
     date_joined = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -592,54 +587,6 @@ class AccountSelectionChallenge(models.Model):
         )
         challenge.users.set(users)
         return challenge, raw_token
-
-    def is_valid(self):
-        return self.used_at is None and timezone.now() < self.expires_at
-
-
-class FirstLoginPasswordSetupChallenge(models.Model):
-    """Short-lived email-code challenge for setting a reset user's new password."""
-
-    token_hash = models.CharField(max_length=64, unique=True, db_index=True)
-    inbox_email = models.EmailField()
-    code_hash = models.CharField(max_length=64)
-    users = models.ManyToManyField(
-        CustomUser,
-        related_name='first_login_password_setup_challenges',
-    )
-    attempts = models.PositiveSmallIntegerField(default=0)
-    created_at = models.DateTimeField(auto_now_add=True)
-    expires_at = models.DateTimeField()
-    verified_at = models.DateTimeField(blank=True, null=True)
-    used_at = models.DateTimeField(blank=True, null=True)
-
-    class Meta:
-        db_table = 'first_login_password_setup_challenges'
-
-    @classmethod
-    def generate_challenge(cls, users, inbox_email):
-        raw_token = secrets.token_urlsafe(32)
-        code = f'{secrets.randbelow(1_000_000):06d}'
-        challenge = cls.objects.create(
-            token_hash=hashlib.sha256(raw_token.encode('utf-8')).hexdigest(),
-            inbox_email=inbox_email,
-            code_hash=hmac.new(
-                settings.SECRET_KEY.encode('utf-8'),
-                code.encode('utf-8'),
-                hashlib.sha256,
-            ).hexdigest(),
-            expires_at=timezone.now() + timedelta(minutes=15),
-        )
-        challenge.users.set(users)
-        return challenge, raw_token, code
-
-    def check_code(self, code):
-        expected = hmac.new(
-            settings.SECRET_KEY.encode('utf-8'),
-            code.encode('utf-8'),
-            hashlib.sha256,
-        ).hexdigest()
-        return hmac.compare_digest(self.code_hash, expected)
 
     def is_valid(self):
         return self.used_at is None and timezone.now() < self.expires_at

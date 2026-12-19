@@ -2,7 +2,7 @@ from datetime import date, timezone as datetime_timezone
 from typing import Any, cast
 import ipaddress
 import smtplib
-from email.utils import formataddr, parsedate_to_datetime
+from email.utils import parsedate_to_datetime
 import math
 
 from rest_framework.views import APIView
@@ -21,7 +21,7 @@ from .models import (
     CardActivationCode, CardApplication, CardApplicationAsset, CardApplicationNumber,
     CardDeliveryAddress, CardIssuer, CustomUser,
     PasswordResetToken, MagicLinkToken, CampaignAccessToken, AccountSelectionChallenge,
-    FirstLoginPasswordSetupChallenge, SharedInboxGroup, SharedInboxLinkToken,
+    SharedInboxGroup, SharedInboxLinkToken,
     WalletAsset, UserHistoricalSnapshot, UserSession, KYCDocument,
     UserActivityLog, Transaction,
     Notification, PushSubscription, DeviceFingerprint, WalletAddress,
@@ -49,7 +49,7 @@ from .services import (
     begin_guarded_transaction, record_guarded_transaction, send_transaction_caution_email,
     send_card_application_approval_email,
 )
-from .email_identity import delivery_email_for_user, normalize_shared_inbox
+from .email_identity import crypgo_from_email, delivery_email_for_user, normalize_shared_inbox
 import logging
 import time
 import hashlib
@@ -190,12 +190,12 @@ def send_login_notification_email(user: CustomUser) -> None:
         'If you signed in at that time, you can ignore this email. If you’re concerned '
         'that someone else may have accessed your account, visit https://crypgo.us.ci/ '
         'to change your password.\n\n'
-        'For assistance, email our 24-hour support team at support@crypgo.us.ci, or '
+        'For assistance, email our 24-hour support team at support.crypgo@gmail.com, or '
         'select Help & Support in the app.\n\n'
         'Thanks,\n'
         'Crypgo'
     )
-    from_email = formataddr(('Crypgo', settings.DEFAULT_FROM_EMAIL))
+    from_email = crypgo_from_email()
     try:
         sent_count = send_mail(
             subject,
@@ -612,77 +612,6 @@ class LoginView(APIView):
                 for candidate in shared_group.users.filter(is_active=True)
             })
         candidates = sorted(candidates_by_id.values(), key=lambda candidate: candidate.pk)
-        if any(candidate.password_setup_required for candidate in candidates):
-            setup_users_by_id = {}
-            for candidate in candidates:
-                for linked_user in get_password_reset_accounts(candidate):
-                    setup_users_by_id[linked_user.pk] = linked_user
-            setup_users = sorted(setup_users_by_id.values(), key=lambda candidate: candidate.pk)
-            delivery_email = delivery_email_for_user(setup_users[0])
-            now = timezone.now()
-            FirstLoginPasswordSetupChallenge.objects.filter(
-                inbox_email__iexact=delivery_email,
-                used_at__isnull=True,
-                expires_at__gt=now,
-            ).update(used_at=now)
-            challenge, raw_challenge, code = FirstLoginPasswordSetupChallenge.generate_challenge(
-                setup_users,
-                delivery_email,
-            )
-            try:
-                account_name = ' '.join(
-                    part for part in (
-                        setup_users[0].first_name.strip(),
-                        setup_users[0].last_name.strip(),
-                    )
-                    if part
-                ) or setup_users[0].username
-                sent_count = send_mail(
-                    subject='Your Crypgo password setup code',
-                    message=(
-                        f'Hello {account_name},\n\n'
-                        'We received a request to set up a password for your Crypgo account. '
-                        'Enter the verification code below to confirm your email and continue:\n\n'
-                        f'Verification code: {code}\n\n'
-                        'This code expires in 15 minutes. After verifying your email, you will '
-                        'be asked to confirm the password you chose. Your password will not '
-                        'change until you confirm.\n\n'
-                        "If you did not request this, you can ignore this email. No changes "
-                        'will be made to your password.\n\n'
-                        'Regards,\n'
-                        'Crypgo Support'
-                    ),
-                    from_email=settings.DEFAULT_FROM_EMAIL,
-                    recipient_list=[delivery_email],
-                    fail_silently=False,
-                )
-            except (smtplib.SMTPException, OSError) as error:
-                challenge.delete()
-                logger.exception(
-                    'Could not send first-login password setup code to %s.',
-                    delivery_email,
-                )
-                return Response(
-                    {'error': 'Unable to send the verification code. Please try again.'},
-                    status=status.HTTP_502_BAD_GATEWAY,
-                )
-            if sent_count != 1:
-                challenge.delete()
-                logger.error(
-                    'First-login password setup email was not accepted for %s.',
-                    delivery_email,
-                )
-                return Response(
-                    {'error': 'Unable to send the verification code. Please try again.'},
-                    status=status.HTTP_502_BAD_GATEWAY,
-                )
-            return Response({
-                'requires_password_setup': True,
-                'setup_token': raw_challenge,
-                'email_hint': delivery_email,
-                'expires_at': challenge.expires_at,
-            }, status=status.HTTP_200_OK)
-
         matching_users = [candidate for candidate in candidates if candidate.check_password(password)]
         if not matching_users:
             return Response({'error': 'Invalid email or password.'}, status=status.HTTP_401_UNAUTHORIZED)
@@ -701,132 +630,6 @@ class LoginView(APIView):
                 'expires_at': challenge.expires_at,
             }, status=status.HTTP_200_OK)
         return issue_auth_response(matching_users[0], request, 'password')
-
-
-class FirstLoginPasswordSetupCodeVerifyView(APIView):
-    permission_classes = [AllowAny]
-    throttle_scope = 'login'
-
-    def post(self, request: Request):
-        payload = get_request_data(request)
-        raw_token = payload.get('setup_token')
-        code = payload.get('code')
-        if not isinstance(raw_token, str) or not raw_token or not isinstance(code, str):
-            return Response(
-                {'error': 'Setup token and verification code are required.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        token_hash = hashlib.sha256(raw_token.encode('utf-8')).hexdigest()
-        with transaction.atomic():
-            challenge = FirstLoginPasswordSetupChallenge.objects.select_for_update().filter(
-                token_hash=token_hash,
-            ).first()
-            if challenge is None or not challenge.is_valid():
-                return Response(
-                    {'error': 'This verification code is invalid or expired. Please sign in again.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if challenge.verified_at:
-                return Response({'verified': True}, status=status.HTTP_200_OK)
-            if not challenge.check_code(code):
-                challenge.attempts += 1
-                if challenge.attempts >= 5:
-                    challenge.used_at = timezone.now()
-                challenge.save(update_fields=['attempts', 'used_at'])
-                return Response(
-                    {'error': 'The verification code is incorrect or expired.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            challenge.verified_at = timezone.now()
-            challenge.save(update_fields=['verified_at'])
-
-        return Response({'verified': True}, status=status.HTTP_200_OK)
-
-
-class FirstLoginPasswordSetupCompleteView(APIView):
-    permission_classes = [AllowAny]
-    throttle_scope = 'login'
-
-    def post(self, request: Request):
-        from django.contrib.auth.password_validation import validate_password
-        from django.core.exceptions import ValidationError
-
-        payload = get_request_data(request)
-        raw_token = payload.get('setup_token')
-        password = payload.get('password')
-        if not isinstance(raw_token, str) or not raw_token or not isinstance(password, str):
-            return Response(
-                {'error': 'Setup token and password are required.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        token_hash = hashlib.sha256(raw_token.encode('utf-8')).hexdigest()
-        with transaction.atomic():
-            challenge = FirstLoginPasswordSetupChallenge.objects.select_for_update().filter(
-                token_hash=token_hash,
-            ).first()
-            if (
-                challenge is None
-                or not challenge.is_valid()
-                or challenge.verified_at is None
-            ):
-                return Response(
-                    {'error': 'Verify your email code before setting a password.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            users = list(
-                challenge.users.select_for_update().order_by('pk')
-            )
-            if not users or not any(user.password_setup_required for user in users):
-                return Response(
-                    {'error': 'Password setup is no longer required. Please sign in.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            password_errors = []
-            for user in users:
-                try:
-                    validate_password(password, user=user)
-                except ValidationError as error:
-                    password_errors.extend(error.messages)
-            if password_errors:
-                return Response(
-                    {'error': ' '.join(dict.fromkeys(password_errors))},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            for user in users:
-                user.set_password(password)
-                user.password_setup_required = False
-                user.save(update_fields=['password', 'password_setup_required'])
-
-            challenge.used_at = timezone.now()
-            challenge.save(update_fields=['used_at'])
-            active_users = [user for user in users if user.is_active]
-            if len(active_users) > 1:
-                account_challenge, raw_account_challenge = AccountSelectionChallenge.generate_challenge(
-                    active_users,
-                    AccountSelectionChallenge.Purpose.LOGIN,
-                    context={'password_setup_completed': True},
-                )
-                return Response({
-                    'requires_account_selection': True,
-                    'selection_token': raw_account_challenge,
-                    'accounts': [
-                        build_account_choice(user, index, inbox_email=normalize_shared_inbox(user.email))
-                        for index, user in enumerate(active_users)
-                    ],
-                    'expires_at': account_challenge.expires_at,
-                }, status=status.HTTP_200_OK)
-
-        if not active_users:
-            return Response(
-                {'error': 'No active account is available. Please contact support.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-        return issue_auth_response(active_users[0], request, 'password')
 
 
 def get_shared_inbox_accounts(email: str) -> list[CustomUser]:
@@ -1024,7 +827,7 @@ class SharedInboxLinkRequestView(APIView):
                 f'Confirm that {target.email} belongs to the same inbox as {request.user.email}:\n\n'
                 f'{confirmation_url}\n\nThis link expires in 15 minutes. If you did not request this, ignore this email.'
             ),
-            from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', None) or 'support.crypgo@gmail.com',
+            from_email=crypgo_from_email(),
             recipient_list=[target.email],
             fail_silently=False,
         )
@@ -2754,7 +2557,7 @@ class CardActivationCodeRequestView(APIView):
             sent_count = send_mail(
                 subject,
                 message,
-                settings.DEFAULT_FROM_EMAIL,
+                crypgo_from_email(),
                 [user.email],
                 fail_silently=False,
             )

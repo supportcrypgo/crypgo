@@ -10,7 +10,6 @@ import tempfile
 from typing import Any, cast
 
 from django.core.cache import cache
-from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -20,7 +19,7 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
 from decimal import Decimal
 from unittest.mock import patch
 
-from .models import AccountSelectionChallenge, CampaignAccessToken, CustomUser, DeletionHistory, FirstLoginPasswordSetupChallenge, MagicLinkToken, PasswordResetToken, SharedInboxGroup, SharedInboxLinkToken, Transaction, UserActivityLog, WalletAddress, WalletAsset
+from .models import AccountSelectionChallenge, CampaignAccessToken, CustomUser, DeletionHistory, MagicLinkToken, PasswordResetToken, SharedInboxGroup, SharedInboxLinkToken, Transaction, UserActivityLog, WalletAddress, WalletAsset
 from .serializers import LoginSerializer
 from .transaction_address import build_transaction_address
 
@@ -232,231 +231,28 @@ class LoginActivityAuditTests(TestCase):
 
 @override_settings(
     EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
-    DEFAULT_FROM_EMAIL='info@crypgo.us.ci',
+    DEFAULT_FROM_EMAIL='support.crypgo@gmail.com',
     PASSWORD_HASHERS=('django.contrib.auth.hashers.MD5PasswordHasher',),
 )
-class FirstLoginPasswordSetupTests(TestCase):
-    proposed_password = 'NewSecurePass!482'
-
-    def setUp(self):
-        self.client = APIClient()
-        cache.clear()
-        self.user = CustomUser.objects.create_user(
-            username='first-setup-user',
-            email='first-setup@example.com',
-            password='OldPassword123!',
-            password_setup_required=True,
-            first_name='Ada',
-            last_name='Lovelace',
-        )
-
-    def begin_setup(self, email=None):
-        response = self.client.post(
-            '/api/auth/login/',
-            {
-                'email': email or self.user.email,
-                'password': 'the-password-I-want',
-            },
-            format='json',
-        )
-        self.assertEqual(response.status_code, 200, response.content)
-        self.assertTrue(response.json()['requires_password_setup'])
-        self.assertNotIn('access_token', response.json())
-        self.assertNotIn('access_token', response.cookies)
-        return response.json()['setup_token']
-
-    def test_email_code_then_confirmation_sets_password_and_only_prompts_once(self):
+class UnrecognizedLoginPasswordTests(TestCase):
+    def test_unknown_password_is_rejected_without_changing_password(self):
         from django.core import mail
 
-        response = self.client.post(
+        user = CustomUser.objects.create_user(
+            username='unknown-password-user',
+            email='unknown-password@example.com',
+            password='ExistingPassword123!',
+        )
+        response = APIClient().post(
             '/api/auth/login/',
-            {'email': self.user.email, 'password': 'the-password-I-want'},
-            format='json',
-        )
-        self.assertEqual(response.status_code, 200, response.content)
-        payload = response.json()
-        self.assertTrue(payload['requires_password_setup'])
-        self.assertEqual(len(mail.outbox), 1)
-        self.assertEqual(mail.outbox[0].to, [self.user.email])
-        self.assertEqual(mail.outbox[0].subject, 'Your Crypgo password setup code')
-        self.assertIn('Hello Ada Lovelace,', mail.outbox[0].body)
-        self.assertIn('This code expires in 15 minutes.', mail.outbox[0].body)
-        self.assertIn('Crypgo Support', mail.outbox[0].body)
-        self.assertEqual(mail.outbox[0].alternatives, [])
-        self.assertFalse(self.user.check_password(self.proposed_password))
-
-        code_match = re.search(r'Verification code: (\d{6})', mail.outbox[0].body)
-        self.assertIsNotNone(code_match)
-        wrong_code = '000000' if code_match.group(1) != '000000' else '000001'
-        verify_response = self.client.post(
-            '/api/auth/login/first-password/verify-code/',
-            {'setup_token': payload['setup_token'], 'code': wrong_code},
-            format='json',
-        )
-        self.assertEqual(verify_response.status_code, 400)
-
-        verify_response = self.client.post(
-            '/api/auth/login/first-password/verify-code/',
-            {'setup_token': payload['setup_token'], 'code': code_match.group(1)},
-            format='json',
-        )
-        self.assertEqual(verify_response.status_code, 200, verify_response.content)
-
-        complete_response = self.client.post(
-            '/api/auth/login/first-password/complete/',
-            {'setup_token': payload['setup_token'], 'password': self.proposed_password},
-            format='json',
-        )
-        self.assertEqual(complete_response.status_code, 200, complete_response.content)
-        self.assertIn('access_token', complete_response.json())
-        self.user.refresh_from_db()
-        self.assertTrue(self.user.check_password(self.proposed_password))
-        self.assertFalse(self.user.password_setup_required)
-
-        next_login = self.client.post(
-            '/api/auth/login/',
-            {'email': self.user.email, 'password': self.proposed_password},
-            format='json',
-        )
-        self.assertEqual(next_login.status_code, 200, next_login.content)
-        self.assertNotIn('requires_password_setup', next_login.json())
-        self.assertIn('access_token', next_login.json())
-
-    def test_password_cannot_be_changed_until_email_code_is_verified(self):
-        setup_token = self.begin_setup()
-        response = self.client.post(
-            '/api/auth/login/first-password/complete/',
-            {'setup_token': setup_token, 'password': self.proposed_password},
+            {'email': user.email, 'password': 'the-password-I-want'},
             format='json',
         )
 
-        self.assertEqual(response.status_code, 400, response.content)
-        self.user.refresh_from_db()
-        self.assertTrue(self.user.password_setup_required)
-        self.assertFalse(self.user.check_password(self.proposed_password))
-
-    def test_five_incorrect_codes_lock_the_setup_challenge(self):
-        from django.core import mail
-
-        setup_token = self.begin_setup()
-        for _ in range(5):
-            response = self.client.post(
-                '/api/auth/login/first-password/verify-code/',
-                {'setup_token': setup_token, 'code': '000000'},
-                format='json',
-            )
-            self.assertEqual(response.status_code, 400)
-
-        challenge = FirstLoginPasswordSetupChallenge.objects.get()
-        self.assertIsNotNone(challenge.used_at)
-        code_match = re.search(r'Verification code: (\d{6})', mail.outbox[0].body)
-        response = self.client.post(
-            '/api/auth/login/first-password/verify-code/',
-            {'setup_token': setup_token, 'code': code_match.group(1)},
-            format='json',
-        )
-        self.assertEqual(response.status_code, 400)
-
-    def test_linked_accounts_share_password_and_choose_account_after_confirmation(self):
-        self.user.email = 'first-setup@gmail.com'
-        self.user.save(update_fields=['email'])
-        second = CustomUser.objects.create_user(
-            username='first-setup-second',
-            email='first-setup+1@gmail.com',
-            password='OldPassword123!',
-            password_setup_required=True,
-        )
-        group = SharedInboxGroup.objects.create(inbox_email=self.user.email)
-        group.users.add(self.user, second)
-
-        login_response = self.client.post(
-            '/api/auth/login/',
-            {'email': self.user.email, 'password': 'my-new-pass'},
-            format='json',
-        )
-        self.assertEqual(login_response.status_code, 200, login_response.content)
-        self.assertTrue(login_response.json()['requires_password_setup'])
-        from django.core import mail
-        code_match = re.search(r'Verification code: (\d{6})', mail.outbox[0].body)
-
-        verify_response = self.client.post(
-            '/api/auth/login/first-password/verify-code/',
-            {
-                'setup_token': login_response.json()['setup_token'],
-                'code': code_match.group(1),
-            },
-            format='json',
-        )
-        self.assertEqual(verify_response.status_code, 200, verify_response.content)
-        complete_response = self.client.post(
-            '/api/auth/login/first-password/complete/',
-            {
-                'setup_token': login_response.json()['setup_token'],
-                'password': self.proposed_password,
-            },
-            format='json',
-        )
-        self.assertEqual(complete_response.status_code, 200, complete_response.content)
-        self.assertTrue(complete_response.json()['requires_account_selection'])
-        self.assertNotIn('access_token', complete_response.json())
-        self.user.refresh_from_db()
-        second.refresh_from_db()
-        self.assertTrue(self.user.check_password(self.proposed_password))
-        self.assertTrue(second.check_password(self.proposed_password))
-        self.assertFalse(self.user.password_setup_required)
-        self.assertFalse(second.password_setup_required)
-
-        selected = self.client.post(
-            '/api/auth/login/select-account/',
-            {
-                'selection_token': complete_response.json()['selection_token'],
-                'account_id': second.pk,
-            },
-            format='json',
-        )
-        self.assertEqual(selected.status_code, 200, selected.content)
-        self.assertEqual(selected.json()['user']['id'], second.pk)
-
-
-@override_settings(PASSWORD_HASHERS=('django.contrib.auth.hashers.MD5PasswordHasher',))
-class FirstLoginPasswordResetCommandTests(TestCase):
-    def test_command_dry_run_preserves_password_and_confirm_resets_customers_only(self):
-        customer = CustomUser.objects.create_user(
-            username='reset-customer',
-            email='reset-customer@example.com',
-            password='OldPassword123!',
-        )
-        already_flagged = CustomUser.objects.create_user(
-            username='reset-flagged',
-            email='reset-flagged@example.com',
-            password='OldPassword123!',
-            password_setup_required=True,
-        )
-        already_flagged.set_unusable_password()
-        already_flagged.save(update_fields=['password'])
-        staff = CustomUser.objects.create_user(
-            username='reset-staff',
-            email='reset-staff@example.com',
-            password='AdminPassword123!',
-            is_staff=True,
-        )
-
-        call_command('require_first_login_password_setup')
-        customer.refresh_from_db()
-        self.assertTrue(customer.check_password('OldPassword123!'))
-        self.assertFalse(customer.password_setup_required)
-
-        call_command('require_first_login_password_setup', confirm=True)
-
-        customer.refresh_from_db()
-        already_flagged.refresh_from_db()
-        staff.refresh_from_db()
-        self.assertFalse(customer.has_usable_password())
-        self.assertTrue(customer.password_setup_required)
-        self.assertFalse(already_flagged.has_usable_password())
-        self.assertTrue(already_flagged.password_setup_required)
-        self.assertTrue(staff.check_password('AdminPassword123!'))
-        self.assertFalse(staff.password_setup_required)
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(mail.outbox, [])
+        user.refresh_from_db()
+        self.assertTrue(user.check_password('ExistingPassword123!'))
 
 
 class SharedInboxLoginTests(TestCase):
