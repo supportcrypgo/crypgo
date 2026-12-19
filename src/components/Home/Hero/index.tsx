@@ -5,12 +5,12 @@ import { getImagePrefix } from "@/utils/utils";
 const Hero = () => {
   return (
     <section
-      className="relative md:pt-40 md:pb-28 py-20 overflow-hidden z-1"
+      className="relative md:pt-40 md:pb-16 lg:pb-12 py-0 overflow-hidden z-1"
       id="main-banner"
     >
       <div className="container mx-auto lg:max-w-screen-xl px-4">
         <div className="grid grid-cols-12">
-          <div className="lg:col-span-5 col-span-12">
+          <div className="hidden md:block md:col-span-12 lg:col-span-5">
             <div className="flex gap-6 items-center lg:justify-start justify-center mb-5 mt-24">
               <Image
                 src={`${getImagePrefix()}images/icons/icon-bag.svg`}
@@ -49,7 +49,7 @@ const Hero = () => {
           </div>
         </div>
       </div>
-      <div className="absolute w-50 h-50 bg-gradient-to-bl from-tealGreen from-50% to-charcoalGray to-60% blur-400 rounded-full -top-64 -right-14 -z-1"></div>
+      <div className="hidden md:block absolute w-50 h-50 bg-gradient-to-bl from-tealGreen from-50% to-charcoalGray to-60% blur-400 rounded-full -top-64 -right-14 -z-1"></div>
     </section>
   );
 };

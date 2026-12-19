@@ -36,7 +36,7 @@ const Work = () => {
   ];
 
   return (
-    <section className="pt-16 md:pt-28" id="security">
+    <section className="pt-[7.5rem] md:pt-28" id="security">
       <div className="container mx-auto lg:max-w-screen-xl px-4">
         <div ref={ref} className="grid grid-cols-12 items-center">
           <motion.div
